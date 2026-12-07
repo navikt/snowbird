@@ -573,6 +573,7 @@ def _grant_role_execution_plan(
         "view",
         "dynamic table",
         "semantic view",
+        "stream",
         "task",
         "alert",
         "masking policy",

@@ -710,6 +710,7 @@ def test_grant_role_write_on_schema():
         "grant create procedure on schema bar.baz to role foo",
         "grant create row access policy on schema bar.baz to role foo",
         "grant create semantic view on schema bar.baz to role foo",
+        "grant create stream on schema bar.baz to role foo",
         "grant create table on schema bar.baz to role foo",
         "grant create task on schema bar.baz to role foo",
         "grant create view on schema bar.baz to role foo",
@@ -750,6 +751,8 @@ def test_grant_role_write_on_multiple_schemas():
         "grant create row access policy on schema bar.qux to role foo",
         "grant create semantic view on schema bar.baz to role foo",
         "grant create semantic view on schema bar.qux to role foo",
+        "grant create stream on schema bar.baz to role foo",
+        "grant create stream on schema bar.qux to role foo",
         "grant create table on schema bar.baz to role foo",
         "grant create table on schema bar.qux to role foo",
         "grant create task on schema bar.baz to role foo",
@@ -1861,12 +1864,14 @@ def test_create_grants_skipped_when_already_exists():
                     {"privilege": "CREATE MASKING POLICY", "grantee_name": "FOO"},
                     {"privilege": "CREATE ROW ACCESS POLICY", "grantee_name": "FOO"},
                     {"privilege": "CREATE PROCEDURE", "grantee_name": "FOO"},
+                    {"privilege": "CREATE STREAM", "grantee_name": "FOO"},
                 ]
             },
         },
     }
     result = set(execution_plan(config=config, state=state))
     assert not any("grant create" in s for s in result)
+    assert not any("revoke create" in s for s in result)
 
 
 def test_create_grants_granted_when_missing():
@@ -1886,6 +1891,7 @@ def test_create_grants_granted_when_missing():
     assert "grant create view on schema db1.sch1 to role foo" in result
     assert "grant create dynamic table on schema db1.sch1 to role foo" in result
     assert "grant create procedure on schema db1.sch1 to role foo" in result
+    assert "grant create stream on schema db1.sch1 to role foo" in result
 
 
 def test_create_grants_revoked_from_unlisted_role():
@@ -1903,6 +1909,8 @@ def test_create_grants_revoked_from_unlisted_role():
                     {"privilege": "CREATE TABLE", "grantee_name": "ROGUE"},
                     {"privilege": "CREATE VIEW", "grantee_name": "FOO"},
                     {"privilege": "CREATE VIEW", "grantee_name": "ROGUE"},
+                    {"privilege": "CREATE STREAM", "grantee_name": "FOO"},
+                    {"privilege": "CREATE STREAM", "grantee_name": "ROGUE"},
                 ]
             },
         },
@@ -1910,6 +1918,7 @@ def test_create_grants_revoked_from_unlisted_role():
     result = set(execution_plan(config=config, state=state))
     assert 'revoke create table on schema db1.sch1 from role "ROGUE"' in result
     assert 'revoke create view on schema db1.sch1 from role "ROGUE"' in result
+    assert 'revoke create stream on schema db1.sch1 from role "ROGUE"' in result
     assert not any("revoke create" in s and "foo" in s for s in result)
 
 
@@ -1934,6 +1943,94 @@ def test_create_grants_partial_missing():
     assert "grant create table on schema db1.sch1 to role foo" not in result
     assert "grant create view on schema db1.sch1 to role foo" in result
     assert "grant create procedure on schema db1.sch1 to role foo" in result
+    assert "grant create stream on schema db1.sch1 to role foo" in result
+
+
+def test_create_stream_granted_when_only_stream_is_missing():
+    """Only the missing stream grant is added, without revoking existing grants."""
+    config = {
+        "roles": [{"name": "foo"}],
+        "databases": [{"name": "db1", "schemas": [{"name": "sch1"}]}],
+        "grants": [{"role": "foo", "write_on_schemas": ["db1.sch1"]}],
+    }
+    state = {
+        "grants": {
+            "on_databases": {"db1": []},
+            "on_schemas": {
+                "db1.sch1": [
+                    {"privilege": "CREATE TABLE", "grantee_name": "FOO"},
+                    {"privilege": "CREATE VIEW", "grantee_name": "FOO"},
+                    {"privilege": "CREATE DYNAMIC TABLE", "grantee_name": "FOO"},
+                    {"privilege": "CREATE SEMANTIC VIEW", "grantee_name": "FOO"},
+                    {"privilege": "CREATE TASK", "grantee_name": "FOO"},
+                    {"privilege": "CREATE ALERT", "grantee_name": "FOO"},
+                    {"privilege": "CREATE MASKING POLICY", "grantee_name": "FOO"},
+                    {"privilege": "CREATE ROW ACCESS POLICY", "grantee_name": "FOO"},
+                    {"privilege": "CREATE PROCEDURE", "grantee_name": "FOO"},
+                ]
+            },
+        },
+    }
+    result = set(execution_plan(config=config, state=state))
+    create_grants = {s for s in result if "grant create" in s}
+    assert create_grants == {"grant create stream on schema db1.sch1 to role foo"}
+    assert not any("revoke" in s for s in result)
+
+
+def test_create_stream_granted_only_for_writer_schema():
+    config = {
+        "roles": [{"name": "foo"}],
+        "databases": [
+            {"name": "db1", "schemas": [{"name": "sch_a"}, {"name": "sch_b"}]}
+        ],
+        "grants": [
+            {
+                "role": "foo",
+                "write_on_schemas": ["db1.sch_a"],
+                "read_on_schemas": ["db1.sch_b"],
+            }
+        ],
+    }
+    result = execution_plan(config=config, state={"grants": {}})
+    stream_grants = [s for s in result if "grant create stream" in s]
+    assert stream_grants == ["grant create stream on schema db1.sch_a to role foo"]
+
+
+def test_create_stream_granted_once_per_writer_role():
+    config = {
+        "roles": [{"name": "foo"}, {"name": "bar"}],
+        "databases": [{"name": "db1", "schemas": [{"name": "sch1"}]}],
+        "grants": [
+            {"role": "foo", "write_on_schemas": ["db1.sch1"]},
+            {"role": "bar", "write_on_schemas": ["db1.sch1"]},
+        ],
+    }
+    result = execution_plan(config=config, state={"grants": {}})
+    stream_grants = [s for s in result if "grant create stream" in s]
+    assert set(stream_grants) == {
+        "grant create stream on schema db1.sch1 to role foo",
+        "grant create stream on schema db1.sch1 to role bar",
+    }
+    assert len(stream_grants) == 2
+
+
+def test_create_stream_revoked_from_read_only_role():
+    config = {
+        "roles": [{"name": "foo"}],
+        "databases": [{"name": "db1", "schemas": [{"name": "sch1"}]}],
+        "grants": [{"role": "foo", "read_on_schemas": ["db1.sch1"]}],
+    }
+    state = {
+        "grants": {
+            "on_databases": {"db1": []},
+            "on_schemas": {
+                "db1.sch1": [{"privilege": "CREATE STREAM", "grantee_name": "FOO"}]
+            },
+        },
+    }
+    result = set(execution_plan(config=config, state=state))
+    assert 'revoke create stream on schema db1.sch1 from role "FOO"' in result
+    assert not any("grant create stream" in s for s in result)
 
 
 # ===== Object SELECT stateful tests =====
