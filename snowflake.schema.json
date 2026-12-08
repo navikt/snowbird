@@ -222,7 +222,7 @@
           },
           "write_on_schemas": {
             "type": "array",
-            "description": "Schemas to grant CREATE access on. Grants ability to create tables, views, dynamic tables, semantic views, tasks, alerts, masking policies, row access policies, and procedures. Format: 'database.schema'.",
+            "description": "Schemas to grant CREATE access on. Grants ability to create tables, views, dynamic tables, semantic views, tasks, alerts, masking policies, row access policies, streams, and procedures. Format: 'database.schema'.",
             "items": {
               "type": "string",
               "pattern": "^[a-zA-Z0-9_]+\\.[a-zA-Z0-9_]+$"
