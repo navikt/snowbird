@@ -369,23 +369,25 @@ class TestGetFutureSchemaGrants:
 
 class TestGetObjectPrivileges:
     def test_fetches_privileges(self):
+        privilege = {
+            "GRANTEE": "analyst",
+            "PRIVILEGE_TYPE": "SELECT",
+            "OBJECT_TYPE": "TABLE",
+            "OBJECT_NAME": "t1",
+            "OBJECT_SCHEMA": "PUBLIC",
+            "OBJECT_CATALOG": "MYDB",
+        }
         cursor = _make_cursor(
             execute_results={
-                "object_privileges": [
-                    {
-                        "GRANTEE": "analyst",
-                        "PRIVILEGE_TYPE": "SELECT",
-                        "OBJECT_TYPE": "TABLE",
-                        "OBJECT_NAME": "t1",
-                        "OBJECT_SCHEMA": "public",
-                    }
+                "OBJECT_CATALOG FROM mydb.information_schema.object_privileges": [
+                    privilege
                 ],
             }
         )
         pool = MockPool(cursor)
         result = _get_object_privileges([{"name": "mydb"}], pool)
 
-        assert "mydb" in result
+        assert result == {"mydb": [privilege]}
 
     def test_empty_config(self):
         pool = MockPool(MagicMock())

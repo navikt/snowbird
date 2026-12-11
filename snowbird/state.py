@@ -124,7 +124,8 @@ def _get_object_privileges(databases_config: list[dict], pool: ConnectionPool) -
     items = [
         (
             db,
-            f"SELECT GRANTEE, PRIVILEGE_TYPE, OBJECT_TYPE, OBJECT_NAME, OBJECT_SCHEMA"
+            "SELECT GRANTEE, PRIVILEGE_TYPE, OBJECT_TYPE, OBJECT_NAME, OBJECT_SCHEMA,"
+            " OBJECT_CATALOG"
             f" FROM {db}.information_schema.object_privileges"
             f" WHERE PRIVILEGE_TYPE != 'OWNERSHIP'"
             f" AND OBJECT_TYPE NOT IN ('DATABASE', 'SCHEMA')",
