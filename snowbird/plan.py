@@ -437,6 +437,10 @@ def _actual_grants(grant_state: list[dict]) -> set[tuple[str, str, str]]:
     }
 
 
+def _quote_identifier(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'
+
+
 def _grant_role_execution_plan(
     grants: list[dict],
     state: dict,
@@ -777,20 +781,20 @@ def _grant_role_execution_plan(
         )
 
     object_privileges_state = state.get("object_privileges", {})
-    for database, privileges in object_privileges_state.items():
+    for database_key, privileges in object_privileges_state.items():
         for priv in privileges:
             grantee = priv["GRANTEE"].lower()
             privilege_type = priv["PRIVILEGE_TYPE"].lower()
             object_type = priv["OBJECT_TYPE"].lower()
-            object_schema = priv["OBJECT_SCHEMA"].lower()
-            object_name = priv["OBJECT_NAME"].lower()
-            schema_path = f"{database}.{object_schema}"
+            schema_key = priv["OBJECT_SCHEMA"].lower()
+            object_key = priv["OBJECT_NAME"].lower()
+            schema_path = f"{database_key}.{schema_key}"
 
             if grantee in SYSTEM_ROLES:
                 continue
 
             # Skip objects explicitly managed via read_on_objects
-            if (database, object_schema, object_name) in explicitly_managed_objects:
+            if (database_key, schema_key, object_key) in explicitly_managed_objects:
                 continue
 
             # Check if this is a desired grant
@@ -801,9 +805,15 @@ def _grant_role_execution_plan(
                     is_desired = True
 
             if not is_desired:
+                # Older state files only have the unquoted database key.
+                catalog = priv.get("OBJECT_CATALOG", database_key.upper())
+                object_fqn = ".".join(
+                    _quote_identifier(name)
+                    for name in (catalog, priv["OBJECT_SCHEMA"], priv["OBJECT_NAME"])
+                )
                 execution_plan.add(
                     jinja_env.from_string(revoke_privilege).render(
-                        privilege_clause=f"{privilege_type} on {object_type} {database}.{object_schema}.{object_name}",
+                        privilege_clause=f"{privilege_type} on {object_type} {object_fqn}",
                         grantee_type="role",
                         grantee_name=grantee,
                     )

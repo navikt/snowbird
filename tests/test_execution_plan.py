@@ -2917,7 +2917,19 @@ def test_future_grants_does_not_revoke_ownership():
 # ===== Object privileges revocation (information_schema.object_privileges) =====
 
 
-def test_object_privileges_revoke_undesired_select():
+@pytest.mark.parametrize(
+    ("catalog", "schema", "table", "expected_fqn"),
+    [
+        ("DB1", "META", "test_metrics__tmp", '"DB1"."META"."test_metrics__tmp"'),
+        ("Db1", "Meta", "SECRET_TABLE", '"Db1"."Meta"."SECRET_TABLE"'),
+        ('D"B1', 'ME.T"A', 'test"metrics', '"D""B1"."ME.T""A"."test""metrics"'),
+        (None, "META", "secret_table", '"DB1"."META"."secret_table"'),
+    ],
+    ids=["lowercase-table", "uppercase-table", "escaped-identifiers", "legacy-state"],
+)
+def test_object_privileges_revoke_undesired_select(
+    catalog, schema, table, expected_fqn
+):
     """SELECT on objects in schemas not in read_on_schemas should be revoked."""
     config = {
         "roles": [{"name": "analyst"}],
@@ -2938,17 +2950,16 @@ def test_object_privileges_revoke_undesired_select():
                         "GRANTEE": "ANALYST",
                         "PRIVILEGE_TYPE": "SELECT",
                         "OBJECT_TYPE": "TABLE",
-                        "OBJECT_NAME": "secret_table",
-                        "OBJECT_SCHEMA": "META",
+                        "OBJECT_NAME": table,
+                        "OBJECT_SCHEMA": schema,
+                        **({"OBJECT_CATALOG": catalog} if catalog is not None else {}),
                     },
                 ]
             },
         },
     }
     result = set(execution_plan(config=config, state=state))
-    assert (
-        'revoke select on table db1.meta.secret_table from role "ANALYST"' in result
-    )
+    assert f'revoke select on table {expected_fqn} from role "ANALYST"' in result
 
 
 def test_object_privileges_preserve_desired_select():
@@ -2970,15 +2981,16 @@ def test_object_privileges_preserve_desired_select():
                         "GRANTEE": "ANALYST",
                         "PRIVILEGE_TYPE": "SELECT",
                         "OBJECT_TYPE": "TABLE",
-                        "OBJECT_NAME": "sales",
-                        "OBJECT_SCHEMA": "MARTS",
+                        "OBJECT_NAME": "SALES",
+                        "OBJECT_SCHEMA": "MaRtS",
+                        "OBJECT_CATALOG": "DB1",
                     },
                 ]
             },
         },
     }
     result = set(execution_plan(config=config, state=state))
-    assert not any("revoke" in s and "sales" in s for s in result)
+    assert not any("revoke" in s and "sales" in s.lower() for s in result)
 
 
 def test_object_privileges_revoke_non_select_privilege():
@@ -3015,8 +3027,12 @@ def test_object_privileges_revoke_non_select_privilege():
         },
     }
     result = set(execution_plan(config=config, state=state))
-    assert 'revoke rebuild on table db1.raw.some_table from role "LOADER"' in result
-    assert 'revoke insert on table db1.raw.some_table from role "LOADER"' in result
+    assert (
+        'revoke rebuild on table "DB1"."RAW"."some_table" from role "LOADER"' in result
+    )
+    assert (
+        'revoke insert on table "DB1"."RAW"."some_table" from role "LOADER"' in result
+    )
 
 
 def test_object_privileges_skip_system_roles():
@@ -3084,7 +3100,7 @@ def test_object_privileges_revoke_non_managed_roles():
         },
     }
     result = set(execution_plan(config=config, state=state))
-    assert 'revoke select on table db1.sch1.t1 from role "ROGUE_ROLE"' in result
+    assert 'revoke select on table "DB1"."SCH1"."t1" from role "ROGUE_ROLE"' in result
 
 
 def test_object_privileges_preserve_read_on_objects():
@@ -3169,12 +3185,14 @@ def test_object_privileges_uses_object_type_from_state():
         },
     }
     result = set(execution_plan(config=config, state=state))
-    assert 'revoke select on view db1.sch1.v1 from role "ANALYST"' in result
+    assert 'revoke select on view "DB1"."SCH1"."v1" from role "ANALYST"' in result
     assert (
-        'revoke select on dynamic table db1.sch1.dt1 from role "ANALYST"' in result
+        'revoke select on dynamic table "DB1"."SCH1"."dt1" from role "ANALYST"'
+        in result
     )
     assert (
-        'revoke select on semantic view db1.sch1.sv1 from role "ANALYST"' in result
+        'revoke select on semantic view "DB1"."SCH1"."sv1" from role "ANALYST"'
+        in result
     )
 
 
@@ -3238,7 +3256,7 @@ def test_object_privileges_write_on_schemas_does_not_preserve():
     }
     result = set(execution_plan(config=config, state=state))
     assert (
-        'revoke select on table db1.marts.output_table from role "TRANSFORMER"'
+        'revoke select on table "DB1"."MARTS"."output_table" from role "TRANSFORMER"'
         in result
     )
 
@@ -3282,8 +3300,8 @@ def test_object_privileges_multiple_databases():
         },
     }
     result = set(execution_plan(config=config, state=state))
-    assert 'revoke select on table db1.sch1.t1 from role "ANALYST"' in result
-    assert 'revoke select on table db2.sch1.t2 from role "ANALYST"' in result
+    assert 'revoke select on table "DB1"."SCH1"."t1" from role "ANALYST"' in result
+    assert 'revoke select on table "DB2"."SCH1"."t2" from role "ANALYST"' in result
 
 
 def test_object_privileges_all_object_types_get_revoked():
@@ -3313,7 +3331,7 @@ def test_object_privileges_all_object_types_get_revoked():
         },
     }
     result = set(execution_plan(config=config, state=state))
-    assert 'revoke usage on stage db1.sch1.my_stage from role "ANALYST"' in result
+    assert 'revoke usage on stage "DB1"."SCH1"."my_stage" from role "ANALYST"' in result
 
 
 def test_object_privileges_schemas_not_in_spec():
@@ -3345,6 +3363,6 @@ def test_object_privileges_schemas_not_in_spec():
     }
     result = set(execution_plan(config=config, state=state))
     assert (
-        'revoke select on table db1.undeclared_schema.hidden_table from role "ANALYST"'
+        'revoke select on table "DB1"."UNDECLARED_SCHEMA"."hidden_table" from role "ANALYST"'
         in result
     )
